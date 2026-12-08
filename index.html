@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Metro Bluetooth</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#ffd21f">
+<style>
+:root{--bg:#f7f7f2;--fg:#1c1c1a;--nastro:#ffd21f;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#191a17;--fg:#f2f2ea}}
+body{margin:0 auto;max-width:480px;padding:16px;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif}
+h1{font-size:1.3rem}
+#ultima{background:var(--nastro) repeating-linear-gradient(90deg,#1c1c1a 0 2px,transparent 2px 10%) top/100% 14px no-repeat;color:#1c1c1a;text-align:center;font-size:4rem;font-weight:700;padding:28px 8px 16px;font-variant-numeric:tabular-nums}
+button{font:inherit;padding:12px;margin:8px 4px 0 0;border:2px solid var(--fg);border-radius:6px;background:none;color:inherit}
+li{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #8885}
+ol{padding:0}
+</style>
+</head>
+<body>
+<h1>Metro Bluetooth</h1>
+<div id="ultima">--</div>
+<p id="stato" role="status">Non collegato</p>
+<button id="collega">Collega</button><button id="csv">Scarica CSV</button><button id="svuota">Cancella elenco</button>
+<p id="offline"></p>
+<ol id="elenco" reversed></ol>
+<script>
+const SERVIZIO='6e400001-b5a3-f393-e0a9-e50e24dcca9e', MISURA='6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+const $=id=>document.getElementById(id);
+let dati=[], disp=null;
+try{dati=JSON.parse(localStorage.getItem('misure'))||[]}catch(e){}
+const it=v=>v.toFixed(1).replace('.',',');
+
+function mostra(){
+  $('ultima').textContent=dati.length?it(dati.at(-1).cm)+' cm':'--';
+  $('elenco').innerHTML=dati.slice().reverse().map(m=>
+    `<li><span>${new Date(m.t).toLocaleString('it-IT')}</span><b>${it(Number(m.cm))} cm</b></li>`).join('');
+  try{localStorage.setItem('misure',JSON.stringify(dati))}catch(e){}
+}
+
+function ricevi(e){
+  const cm=parseFloat(new TextDecoder().decode(e.target.value));
+  if(!Number.isFinite(cm))return;
+  dati.push({t:Date.now(),cm});
+  mostra();
+  navigator.vibrate?.(80);
+}
+
+async function connetti(){
+  $('stato').textContent='Collegamento in corso…';
+  const gatt=await disp.gatt.connect();
+  const ch=await (await gatt.getPrimaryService(SERVIZIO)).getCharacteristic(MISURA);
+  ch.addEventListener('characteristicvaluechanged',ricevi);
+  await ch.startNotifications();
+  $('stato').textContent='Collegato. Premi il pulsante GPIO35 per inviare.';
+}
+
+$('collega').onclick=async()=>{
+  if(!navigator.bluetooth){
+    $('stato').textContent='Bluetooth non disponibile: usa Chrome o Edge e apri la pagina in HTTPS o da localhost.';
+    return;
+  }
+  try{
+    disp?.gatt.disconnect();
+    disp=await navigator.bluetooth.requestDevice({filters:[{services:[SERVIZIO]}]});
+    disp.ongattserverdisconnected=()=>$('stato').textContent='Scollegato. Premi Collega per riprovare.';
+    await connetti();
+  }catch(e){$('stato').textContent='Collegamento non riuscito: '+e.message}
+};
+
+$('csv').onclick=()=>{
+  if(!dati.length)return;
+  const righe=['data;cm',...dati.map(m=>new Date(m.t).toLocaleString('it-IT').replace(',','')+';'+it(m.cm))];
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([righe.join('\r\n')],{type:'text/csv'}));
+  a.download='misure.csv';
+  a.click();
+};
+
+$('svuota').onclick=()=>{if(confirm('Cancellare tutte le misure?')){dati=[];mostra()}};
+mostra();
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.register('sw.js')
+    .then(()=>navigator.serviceWorker.ready)
+    .then(()=>$('offline').textContent='Pronta per l’uso offline.')
+    .catch(()=>$('offline').textContent='Offline non disponibile: apri la pagina in HTTPS o da localhost.');
+}
+</script>
+</body>
+</html>
