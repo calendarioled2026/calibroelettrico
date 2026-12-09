@@ -39,7 +39,9 @@ function mostra(){
 }
 
 function ricevi(e){
-  const cm=parseFloat(new TextDecoder().decode(e.target.value));
+  const testo=new TextDecoder().decode(e.target.value).trim();
+  if(testo==='DEL'){dati.pop();mostra();return}
+  const cm=parseFloat(testo);
   if(!Number.isFinite(cm))return;
   dati.push({t:Date.now(),cm});
   mostra();
@@ -52,7 +54,7 @@ async function connetti(){
   const ch=await (await gatt.getPrimaryService(SERVIZIO)).getCharacteristic(MISURA);
   ch.addEventListener('characteristicvaluechanged',ricevi);
   await ch.startNotifications();
-  $('stato').textContent='Collegato. Premi il pulsante GPIO35 per inviare.';
+  $('stato').textContent='Collegato. Premi OK sulla scheda per inviare.';
 }
 
 $('collega').onclick=async()=>{
