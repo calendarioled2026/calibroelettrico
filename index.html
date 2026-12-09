@@ -3,84 +3,175 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Metro Bluetooth</title>
+<title>Cubatura tronchi</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#ffd21f">
 <style>
-:root{--bg:#f7f7f2;--fg:#1c1c1a;--nastro:#ffd21f;color-scheme:light dark}
+:root{--bg:#f7f7f2;--fg:#1c1c1a;--nastro:#ffd21f;--riga:#8885;--manca:#e5484d33;color-scheme:light dark}
 @media(prefers-color-scheme:dark){:root{--bg:#191a17;--fg:#f2f2ea}}
-body{margin:0 auto;max-width:480px;padding:16px;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif}
-h1{font-size:1.3rem}
-#ultima{background:var(--nastro) repeating-linear-gradient(90deg,#1c1c1a 0 2px,transparent 2px 10%) top/100% 14px no-repeat;color:#1c1c1a;text-align:center;font-size:4rem;font-weight:700;padding:28px 8px 16px;font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:520px;padding:16px;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif}
+h1{font-size:1.3rem;margin:0 0 12px}
+label{display:block;font-size:.85rem;margin:12px 0 4px}
+input{font:inherit;color:inherit;background:transparent;border:2px solid var(--fg);border-radius:6px;padding:10px;width:100%}
 button{font:inherit;padding:12px;margin:8px 4px 0 0;border:2px solid var(--fg);border-radius:6px;background:none;color:inherit}
-li{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #8885}
-ol{padding:0}
+button.principale{background:var(--nastro);color:#1c1c1a;font-weight:700}
+.riga2{display:flex;gap:8px;align-items:center}
+.riga2 input{flex:1}
+.riga2 button{margin:0}
+#ultima{background:var(--nastro) repeating-linear-gradient(90deg,#1c1c1a 0 2px,transparent 2px 10%) top/100% 14px no-repeat;color:#1c1c1a;text-align:center;font-size:3.4rem;font-weight:700;padding:28px 8px 12px;margin-top:16px;font-variant-numeric:tabular-nums}
+#ultima small{display:block;font-size:.9rem;font-weight:400}
+#totali{margin:12px 0 0;font-weight:600}
+#msg{min-height:1.4em}
+table{width:100%;border-collapse:collapse;margin-top:8px}
+td,th{padding:4px 3px;border-bottom:1px solid var(--riga);text-align:right;font-size:.9rem}
+th:first-child,td:first-child{text-align:left}
+td input{padding:6px;width:4.6rem;text-align:right}
+tr.manca td{background:var(--manca)}
+td button{margin:0;padding:4px 9px}
 </style>
 </head>
 <body>
-<h1>Metro Bluetooth</h1>
+<h1>Cubatura tronchi</h1>
+
+<label for="nome">Nome del file della misurazione</label>
+<input id="nome" type="text" placeholder="es. catasta_nord_01" autocomplete="off">
+
+<label for="lung">Lunghezza dei tronchi (m)</label>
+<div class="riga2">
+  <input id="lung" type="number" inputmode="decimal" step="0.1" min="0" placeholder="es. 6">
+  <button data-l="4">4</button><button data-l="5">5</button><button data-l="6">6</button>
+</div>
+
 <div id="ultima">--</div>
-<p id="stato" role="status">Non collegato</p>
-<button id="collega">Collega</button><button id="csv">Scarica CSV</button><button id="svuota">Cancella elenco</button>
+<p id="totali"></p>
+<p id="msg" role="status">Non collegato</p>
+
+<button id="collega" class="principale">Collega</button>
+<button id="salva">Salva tabella (.ods)</button>
+<button id="csv">CSV</button>
+<button id="nuova">Nuova misurazione</button>
 <p id="offline"></p>
-<ol id="elenco" reversed></ol>
+
+<table>
+  <thead><tr><th>n.</th><th>L (m)</th><th>Ø (cm)</th><th>Vol. (m³)</th><th></th></tr></thead>
+  <tbody id="elenco"></tbody>
+</table>
+
+<script src="jszip.min.js"></script>
+<script src="ods.js"></script>
 <script>
 const SERVIZIO='6e400001-b5a3-f393-e0a9-e50e24dcca9e', MISURA='6e400003-b5a3-f393-e0a9-e50e24dcca9e';
 const $=id=>document.getElementById(id);
-let dati=[], disp=null;
-try{dati=JSON.parse(localStorage.getItem('misure'))||[]}catch(e){}
-const it=v=>v.toFixed(1).replace('.',',');
+let st={nome:'',L:'',dati:[]}, disp=null;
+try{Object.assign(st,JSON.parse(localStorage.getItem('metro-sessione')||'{}'))}catch(e){}
 
-function mostra(){
-  $('ultima').textContent=dati.length?it(dati.at(-1).cm)+' cm':'--';
-  $('elenco').innerHTML=dati.slice().reverse().map(m=>
-    `<li><span>${new Date(m.t).toLocaleString('it-IT')}</span><b>${it(Number(m.cm))} cm</b></li>`).join('');
-  try{localStorage.setItem('misure',JSON.stringify(dati))}catch(e){}
+const it=(v,n=1)=>Number.isFinite(v)?v.toFixed(n).replace('.',','):'--';
+const salvaSessione=()=>{try{localStorage.setItem('metro-sessione',JSON.stringify(st))}catch(e){}};
+const msg=t=>$('msg').textContent=t;
+const vol=m=>m.L>0?volumeTronco(m.L,m.cm):NaN;
+
+function aggiorna(){
+  const tot=st.dati.reduce((s,m)=>s+(vol(m)||0),0);
+  const u=st.dati.at(-1);
+  $('ultima').innerHTML=u?it(u.cm)+' cm<small>tronco n. '+st.dati.length+'</small>':'--';
+  $('totali').textContent=st.dati.length?st.dati.length+' tronchi — volume totale '+it(tot,3)+' m³':'';
+  $('elenco').innerHTML=st.dati.map((m,i)=>
+    `<tr class="${m.L>0?'':'manca'}"><td>${i+1}</td>
+     <td><input type="number" inputmode="decimal" step="0.1" data-i="${i}" data-k="L" value="${m.L??''}"></td>
+     <td><input type="number" inputmode="decimal" step="0.1" data-i="${i}" data-k="cm" value="${m.cm}"></td>
+     <td>${it(vol(m),3)}</td><td><button data-del="${i}" aria-label="Elimina tronco ${i+1}">✕</button></td></tr>`).join('');
+  salvaSessione();
 }
+
+function lunghezzaCorrente(){const v=parseFloat($('lung').value);return v>0?v:null}
+
+$('nome').value=st.nome; $('lung').value=st.L;
+$('nome').oninput=e=>{st.nome=e.target.value;salvaSessione()};
+$('lung').oninput=e=>{st.L=e.target.value;salvaSessione()};
+document.querySelectorAll('[data-l]').forEach(b=>b.onclick=()=>{$('lung').value=b.dataset.l;st.L=b.dataset.l;salvaSessione()});
+
+$('elenco').onchange=e=>{
+  const i=+e.target.dataset.i,k=e.target.dataset.k;
+  if(!k)return;
+  const v=parseFloat(e.target.value);
+  st.dati[i][k]=v>0?v:(k==='L'?null:st.dati[i][k]);
+  aggiorna();
+};
+$('elenco').onclick=e=>{
+  const i=e.target.dataset.del;
+  if(i===undefined)return;
+  st.dati.splice(+i,1);aggiorna();
+};
 
 function ricevi(e){
   const testo=new TextDecoder().decode(e.target.value).trim();
-  if(testo==='DEL'){dati.pop();mostra();return}
+  if(testo==='DEL'){st.dati.pop();aggiorna();return}   // "cancella" premuto sulla scheda
   const cm=parseFloat(testo);
   if(!Number.isFinite(cm))return;
-  dati.push({t:Date.now(),cm});
-  mostra();
+  const L=lunghezzaCorrente();
+  st.dati.push({t:Date.now(),cm,L});
+  aggiorna();
+  msg(L?'Collegato.':'Misura ricevuta, ma manca la lunghezza dei tronchi.');
   navigator.vibrate?.(80);
 }
 
 async function connetti(){
-  $('stato').textContent='Collegamento in corso…';
+  msg('Collegamento in corso…');
   const gatt=await disp.gatt.connect();
   const ch=await (await gatt.getPrimaryService(SERVIZIO)).getCharacteristic(MISURA);
   ch.addEventListener('characteristicvaluechanged',ricevi);
   await ch.startNotifications();
-  $('stato').textContent='Collegato. Premi OK sulla scheda per inviare.';
+  msg('Collegato. Premi OK sulla scheda per inviare un diametro.');
 }
 
 $('collega').onclick=async()=>{
-  if(!navigator.bluetooth){
-    $('stato').textContent='Bluetooth non disponibile: usa Chrome o Edge e apri la pagina in HTTPS o da localhost.';
-    return;
-  }
+  if(!navigator.bluetooth){msg('Bluetooth non disponibile: usa Chrome o Edge in HTTPS o da localhost.');return}
   try{
     disp?.gatt.disconnect();
     disp=await navigator.bluetooth.requestDevice({filters:[{services:[SERVIZIO]}]});
-    disp.ongattserverdisconnected=()=>$('stato').textContent='Scollegato. Premi Collega per riprovare.';
+    disp.ongattserverdisconnected=()=>msg('Scollegato. Premi Collega per riprovare.');
     await connetti();
-  }catch(e){$('stato').textContent='Collegamento non riuscito: '+e.message}
+  }catch(e){msg('Collegamento non riuscito: '+e.message)}
+};
+
+const nomeFile=()=>(st.nome.trim()||'misurazione').replace(/[\\/:*?"<>|]/g,'_');
+
+function scarica(blob,nome){
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download=nome;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+}
+
+$('salva').onclick=async()=>{
+  if(!st.dati.length){msg('Nessuna misura da salvare.');return}
+  if(st.dati.length>MAX_TRONCHI){msg('La tabella ha spazio per '+MAX_TRONCHI+' tronchi, ne hai '+st.dati.length+'. Elimina quelli in più o usa il CSV.');return}
+  if(st.dati.some(m=>!(m.L>0))){msg('Manca la lunghezza su alcune righe (evidenziate): compilala e riprova.');return}
+  try{
+    const r=await fetch('tabella.ods');
+    if(!r.ok)throw new Error('modello tabella.ods non trovato');
+    const zip=await JSZip.loadAsync(await r.arrayBuffer());
+    const xml=await zip.file('content.xml').async('string');
+    zip.file('content.xml',riempiTabella(xml,st.dati.map(m=>({L:m.L,d:m.cm}))));
+    zip.file('mimetype',await zip.file('mimetype').async('string'),{compression:'STORE'});  // come richiede il formato ODS
+    const blob=await zip.generateAsync({type:'blob',mimeType:'application/vnd.oasis.opendocument.spreadsheet',compression:'DEFLATE'});
+    scarica(blob,nomeFile()+'.ods');
+    msg('Salvato '+nomeFile()+'.ods ('+st.dati.length+' tronchi).');
+  }catch(e){msg('Salvataggio non riuscito: '+e.message)}
 };
 
 $('csv').onclick=()=>{
-  if(!dati.length)return;
-  const righe=['data;cm',...dati.map(m=>new Date(m.t).toLocaleString('it-IT').replace(',','')+';'+it(m.cm))];
-  const a=document.createElement('a');
-  a.href=URL.createObjectURL(new Blob([righe.join('\r\n')],{type:'text/csv'}));
-  a.download='misure.csv';
-  a.click();
+  if(!st.dati.length)return;
+  const righe=['n;lunghezza_m;diametro_cm;volume_m3',...st.dati.map((m,i)=>[i+1,it(m.L??NaN),it(m.cm),it(vol(m),4)].join(';'))];
+  scarica(new Blob([righe.join('\r\n')],{type:'text/csv'}),nomeFile()+'.csv');
 };
 
-$('svuota').onclick=()=>{if(confirm('Cancellare tutte le misure?')){dati=[];mostra()}};
-mostra();
+$('nuova').onclick=()=>{
+  if(!confirm('Cancellare tutte le misure e il nome del file?'))return;
+  st.dati=[];st.nome='';$('nome').value='';aggiorna();msg('Nuova misurazione pronta.');
+};
+
+aggiorna();
 if('serviceWorker' in navigator){
   navigator.serviceWorker.register('sw.js')
     .then(()=>navigator.serviceWorker.ready)
