@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cubatura tronchi - V5</title>
+<title>Cubatura tronchi</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#ffd21f">
 <style>
@@ -34,7 +34,7 @@ td button{margin:0;padding:4px 9px}
 </style>
 </head>
 <body>
-<h1>Cubatura tronchi - V5</h1>
+<h1>Cubatura tronchi</h1>
 
 <label for="nome">Nome del file della misurazione</label>
 <input id="nome" type="text" placeholder="es. catasta_nord_01" autocomplete="off">
@@ -67,7 +67,7 @@ td button{margin:0;padding:4px 9px}
 <script>
 const SERVIZIO='6e400001-b5a3-f393-e0a9-e50e24dcca9e', MISURA='6e400003-b5a3-f393-e0a9-e50e24dcca9e';
 const $=id=>document.getElementById(id);
-let st={nome:'',L:'',dati:[]}, disp=null, righeViste=0;
+let st={nome:'',L:'',dati:[]}, disp=null, chBle=null, righeViste=0;
 try{Object.assign(st,JSON.parse(localStorage.getItem('metro-sessione')||'{}'))}catch(e){}
 
 const it=(v,n=1)=>Number.isFinite(v)?v.toFixed(n).replace('.',','):'--';
@@ -104,19 +104,52 @@ $('elenco').onchange=e=>{
   st.dati[i][k]=v>0?v:(k==='L'?null:st.dati[i][k]);
   aggiorna();
 };
-$('elenco').onclick=e=>{
+$('elenco').onclick=async e=>{
   const i=e.target.dataset.del;
   if(i===undefined)return;
-  st.dati.splice(+i,1);aggiorna();
+  const indice=+i, misura=st.dati[indice];
+  if(!misura)return;
+  // Prima si conferma la cancellazione via BLE, poi si aggiorna l'archivio locale.
+  if(misura.id!==undefined){
+    if(!chBle || !disp?.gatt?.connected){
+      msg('Collega la LilyGO per cancellare questa misura anche dalla scheda.');
+      return;
+    }
+    try{
+      const comando=new TextEncoder().encode('D:'+misura.id);
+      if(chBle.writeValueWithResponse) await chBle.writeValueWithResponse(comando);
+      else await chBle.writeValue(comando);
+    }catch(err){
+      msg('Cancellazione non riuscita sulla LilyGO: '+err.message);
+      return;
+    }
+  }
+  st.dati.splice(indice,1);
+  aggiorna();
+  msg(misura.id!==undefined?'Misura cancellata anche dalla LilyGO.':'Misura locale cancellata (misura precedente senza ID BLE).');
 };
 
 function ricevi(e){
   const testo=new TextDecoder().decode(e.target.value).trim();
-  if(testo==='DEL'){st.dati.pop();aggiorna();return}   // "cancella" premuto sulla scheda
-  const cm=parseFloat(testo);
+  if(testo==='DEL'){st.dati.pop();aggiorna();return} // compatibilità firmware precedente
+  if(testo.startsWith('D:')){
+    const id=Number(testo.slice(2));
+    const i=st.dati.findIndex(m=>Number(m.id)===id);
+    if(i>=0){st.dati.splice(i,1);aggiorna();msg('Misura cancellata dalla LilyGO.');}
+    return;
+  }
+  let id, cm;
+  if(testo.startsWith('M:')){
+    const parti=testo.split(':');
+    if(parti.length!==3)return;
+    id=Number(parti[1]); cm=parseFloat(parti[2]);
+    if(!Number.isSafeInteger(id)||id<0)return;
+  }else{
+    cm=parseFloat(testo); // compatibilità firmware precedente
+  }
   if(!Number.isFinite(cm))return;
   const L=lunghezzaCorrente();
-  st.dati.push({t:Date.now(),cm,L});
+  st.dati.push({t:Date.now(),id,cm,L});
   aggiorna();
   msg(L?'Collegato.':'Misura ricevuta, ma manca la lunghezza dei tronchi.');
   navigator.vibrate?.(80);
@@ -126,6 +159,7 @@ async function connetti(){
   msg('Collegamento in corso…');
   const gatt=await disp.gatt.connect();
   const ch=await (await gatt.getPrimaryService(SERVIZIO)).getCharacteristic(MISURA);
+  chBle=ch;
   ch.addEventListener('characteristicvaluechanged',ricevi);
   await ch.startNotifications();
   msg('Collegato. Premi OK sulla scheda per inviare un diametro.');
@@ -136,7 +170,7 @@ $('collega').onclick=async()=>{
   try{
     disp?.gatt.disconnect();
     disp=await navigator.bluetooth.requestDevice({filters:[{services:[SERVIZIO]}]});
-    disp.ongattserverdisconnected=()=>msg('Scollegato. Premi Collega per riprovare.');
+    disp.ongattserverdisconnected=()=>{chBle=null;msg('Scollegato. Premi Collega per riprovare.');};
     await connetti();
   }catch(e){msg('Collegamento non riuscito: '+e.message)}
 };
