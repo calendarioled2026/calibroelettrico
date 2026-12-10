@@ -23,7 +23,9 @@ button.principale{background:var(--nastro);color:#1c1c1a;font-weight:700}
 #ultima small{display:block;font-size:.9rem;font-weight:400}
 #totali{margin:12px 0 0;font-weight:600}
 #msg{min-height:1.4em}
-table{width:100%;border-collapse:collapse;margin-top:8px}
+#lista{max-height:45vh;min-height:140px;overflow-y:auto;margin-top:8px;border-top:2px solid var(--fg);border-bottom:2px solid var(--fg)}
+table{width:100%;border-collapse:collapse}
+thead th{position:sticky;top:0;background:var(--bg);z-index:1}
 td,th{padding:4px 3px;border-bottom:1px solid var(--riga);text-align:right;font-size:.9rem}
 th:first-child,td:first-child{text-align:left}
 td input{padding:6px;width:4.6rem;text-align:right}
@@ -53,17 +55,19 @@ td button{margin:0;padding:4px 9px}
 <button id="nuova">Nuova misurazione</button>
 <p id="offline"></p>
 
+<div id="lista">
 <table>
   <thead><tr><th>n.</th><th>L (m)</th><th>Ø (cm)</th><th>Vol. (m³)</th><th></th></tr></thead>
   <tbody id="elenco"></tbody>
 </table>
+</div>
 
 <script src="jszip.min.js"></script>
 <script src="ods.js"></script>
 <script>
 const SERVIZIO='6e400001-b5a3-f393-e0a9-e50e24dcca9e', MISURA='6e400003-b5a3-f393-e0a9-e50e24dcca9e';
 const $=id=>document.getElementById(id);
-let st={nome:'',L:'',dati:[]}, disp=null;
+let st={nome:'',L:'',dati:[]}, disp=null, righeViste=0;
 try{Object.assign(st,JSON.parse(localStorage.getItem('metro-sessione')||'{}'))}catch(e){}
 
 const it=(v,n=1)=>Number.isFinite(v)?v.toFixed(n).replace('.',','):'--';
@@ -81,6 +85,8 @@ function aggiorna(){
      <td><input type="number" inputmode="decimal" step="0.1" data-i="${i}" data-k="L" value="${m.L??''}"></td>
      <td><input type="number" inputmode="decimal" step="0.1" data-i="${i}" data-k="cm" value="${m.cm}"></td>
      <td>${it(vol(m),3)}</td><td><button data-del="${i}" aria-label="Elimina tronco ${i+1}">✕</button></td></tr>`).join('');
+  if(st.dati.length>righeViste) $('lista').scrollTop=$('lista').scrollHeight;  // mostra l'ultima misura; le precedenti sono sopra
+  righeViste=st.dati.length;
   salvaSessione();
 }
 
