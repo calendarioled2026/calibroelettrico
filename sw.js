@@ -1,4 +1,4 @@
-const CACHE='metro-v7';  // cambia numero quando aggiorni i file
+const CACHE='metro-v8';  // cambia numero quando aggiorni i file
 const FILE=['./','index.html','ods.js','jszip.min.js','tabella.ods','manifest.json','icon-192.png','icon-512.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILE)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys()

@@ -34,7 +34,7 @@ td button{margin:0;padding:4px 9px}
 </style>
 </head>
 <body>
-<h1>Cubatura tronchi <small style="font-weight:400;font-size:.6em">V7</small></h1>
+<h1>Cubatura tronchi <small style="font-weight:400;font-size:.6em">V8</small></h1>
 
 <label for="nome">Nome del file della misurazione</label>
 <input id="nome" type="text" placeholder="es. catasta_nord_01" autocomplete="off">
@@ -67,7 +67,7 @@ td button{margin:0;padding:4px 9px}
 <script>
 const SERVIZIO='6e400001-b5a3-f393-e0a9-e50e24dcca9e', MISURA='6e400003-b5a3-f393-e0a9-e50e24dcca9e';
 const $=id=>document.getElementById(id);
-let st={nome:'',L:'',dati:[],coda:[]}, disp=null, chBle=null, righeViste=0, inInvio=false;
+let st={nome:'',L:'',dati:[],coda:[]}, disp=null, chBle=null, righeViste=0, inInvio=false, riprova=null;
 try{Object.assign(st,JSON.parse(localStorage.getItem('metro-sessione')||'{}'))}catch(e){}
 if(!Array.isArray(st.coda))st.coda=[];   // comandi per la scheda non ancora consegnati
 
@@ -134,21 +134,38 @@ async function scrivi(cmd){
 
 function accoda(cmd){st.coda.push(cmd);salvaSessione();svuotaCoda()}
 
-// Consegna i comandi in coda; se la scheda non e' collegata restano salvati e partono al prossimo collegamento
+// Consegna i comandi in coda, nell'ordine; quelli non consegnati restano salvati
+async function consegna(){
+  let inviati=0;
+  while(st.coda.length&&collegata()){
+    const cmd=st.coda[0];
+    await scrivi(cmd);
+    const k=st.coda.indexOf(cmd);if(k>=0)st.coda.splice(k,1);
+    salvaSessione();inviati++;
+  }
+  return inviati;
+}
+
 async function svuotaCoda(){
   if(inInvio||!collegata())return;
   inInvio=true;
-  let inviati=0;
   try{
-    while(st.coda.length&&collegata()){
-      const cmd=st.coda[0];
-      await scrivi(cmd);
-      const k=st.coda.indexOf(cmd);if(k>=0)st.coda.splice(k,1);
-      salvaSessione();inviati++;
-    }
-    if(inviati)msg('LilyGO aggiornata.');
+    if(await consegna())msg('LilyGO aggiornata.');
   }catch(err){msg('Aggiornamento della LilyGO non riuscito: '+err.message+'. Riprovo al prossimo collegamento.')}
   inInvio=false;
+}
+
+// Al collegamento (anche dopo un reset della scheda): prima i comandi in sospeso, poi "S:n[:id:cm]".
+// n = misure del file in corso: la scheda riparte dalla n+1 e ripristina il "precedente".
+async function sincronizza(){
+  inInvio=true;
+  try{
+    await consegna();
+    const u=st.dati.at(-1);
+    await scrivi('S:'+st.dati.length+(u&&u.id!==undefined?':'+u.id+':'+u.cm.toFixed(1):''));
+  }catch(err){msg('Sincronizzazione con la LilyGO non riuscita: '+err.message)}
+  inInvio=false;
+  svuotaCoda();   // eventuali comandi arrivati nel frattempo
 }
 
 function ricevi(e){
@@ -181,20 +198,29 @@ async function connetti(){
   msg('Collegamento in corso…');
   const gatt=await disp.gatt.connect();
   const ch=await (await gatt.getPrimaryService(SERVIZIO)).getCharacteristic(MISURA);
-  chBle=ch;
   ch.addEventListener('characteristicvaluechanged',ricevi);
   await ch.startNotifications();
-  await scrivi('S');   // le notifiche sono attive: la scheda mi comunica le cancellazioni fatte a BT scollegato
-  msg('Collegato. Premi OK sulla scheda per inviare un diametro.');
-  svuotaCoda();       // e io le consegno le mie
+  chBle=ch;
+  await sincronizza();
+  if(collegata())msg('Collegato. Premi OK sulla scheda per inviare un diametro.');
+}
+
+// Se la scheda si scollega o si resetta, riprovo da solo ogni 3 secondi
+function programmaRiconnessione(){
+  clearTimeout(riprova);
+  riprova=setTimeout(async()=>{
+    if(!disp||collegata())return;
+    try{await connetti()}catch(e){programmaRiconnessione()}
+  },3000);
 }
 
 $('collega').onclick=async()=>{
   if(!navigator.bluetooth){msg('Bluetooth non disponibile: usa Chrome o Edge in HTTPS o da localhost.');return}
   try{
+    clearTimeout(riprova);
     disp?.gatt.disconnect();
     disp=await navigator.bluetooth.requestDevice({filters:[{services:[SERVIZIO]}]});
-    disp.ongattserverdisconnected=()=>{chBle=null;msg('Scollegato. Premi Collega per riprovare.');};
+    disp.ongattserverdisconnected=()=>{chBle=null;msg('Scollegato. Riconnessione in corso…');programmaRiconnessione()};
     await connetti();
   }catch(e){msg('Collegamento non riuscito: '+e.message)}
 };
