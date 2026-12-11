@@ -34,7 +34,7 @@ td button{margin:0;padding:4px 9px}
 </style>
 </head>
 <body>
-<h1>Cubatura tronchi</h1>
+<h1>Cubatura tronchi <small style="font-weight:400;font-size:.6em">V7</small></h1>
 
 <label for="nome">Nome del file della misurazione</label>
 <input id="nome" type="text" placeholder="es. catasta_nord_01" autocomplete="off">
@@ -67,8 +67,9 @@ td button{margin:0;padding:4px 9px}
 <script>
 const SERVIZIO='6e400001-b5a3-f393-e0a9-e50e24dcca9e', MISURA='6e400003-b5a3-f393-e0a9-e50e24dcca9e';
 const $=id=>document.getElementById(id);
-let st={nome:'',L:'',dati:[]}, disp=null, chBle=null, righeViste=0;
+let st={nome:'',L:'',dati:[],coda:[]}, disp=null, chBle=null, righeViste=0, inInvio=false;
 try{Object.assign(st,JSON.parse(localStorage.getItem('metro-sessione')||'{}'))}catch(e){}
+if(!Array.isArray(st.coda))st.coda=[];   // comandi per la scheda non ancora consegnati
 
 const it=(v,n=1)=>Number.isFinite(v)?v.toFixed(n).replace('.',','):'--';
 const salvaSessione=()=>{try{localStorage.setItem('metro-sessione',JSON.stringify(st))}catch(e){}};
@@ -103,31 +104,52 @@ $('elenco').onchange=e=>{
   const v=parseFloat(e.target.value);
   st.dati[i][k]=v>0?v:(k==='L'?null:st.dati[i][k]);
   aggiorna();
+  const m=st.dati[i];
+  if(k==='cm'&&m.id!==undefined){   // il "precedente" sulla scheda deve mostrare il valore corretto
+    st.coda=st.coda.filter(c=>!c.startsWith('E:'+m.id+':'));
+    accoda('E:'+m.id+':'+m.cm.toFixed(1));
+  }
 };
-$('elenco').onclick=async e=>{
+$('elenco').onclick=e=>{
   const i=e.target.dataset.del;
   if(i===undefined)return;
   const indice=+i, misura=st.dati[indice];
   if(!misura)return;
-  // Prima si conferma la cancellazione via BLE, poi si aggiorna l'archivio locale.
-  if(misura.id!==undefined){
-    if(!chBle || !disp?.gatt?.connected){
-      msg('Collega la LilyGO per cancellare questa misura anche dalla scheda.');
-      return;
-    }
-    try{
-      const comando=new TextEncoder().encode('D:'+misura.id);
-      if(chBle.writeValueWithResponse) await chBle.writeValueWithResponse(comando);
-      else await chBle.writeValue(comando);
-    }catch(err){
-      msg('Cancellazione non riuscita sulla LilyGO: '+err.message);
-      return;
-    }
-  }
   st.dati.splice(indice,1);
   aggiorna();
-  msg(misura.id!==undefined?'Misura cancellata anche dalla LilyGO.':'Misura locale cancellata (misura precedente senza ID BLE).');
+  if(misura.id===undefined){msg('Misura locale cancellata (misura precedente senza ID BLE).');return}
+  st.coda=st.coda.filter(c=>!c.startsWith('E:'+misura.id+':'));   // una correzione in attesa non serve piu'
+  accoda('D:'+misura.id);
+  msg(collegata()?'Misura cancellata, aggiorno la LilyGO…':'Misura cancellata. La LilyGO la cancellerà al prossimo collegamento.');
 };
+
+// ---- comandi verso la scheda (D:id cancella, E:id:cm corregge, S sincronizza) ----
+const collegata=()=>!!chBle&&!!disp?.gatt?.connected;
+
+async function scrivi(cmd){
+  const c=new TextEncoder().encode(cmd);
+  if(chBle.writeValueWithResponse)await chBle.writeValueWithResponse(c);
+  else await chBle.writeValue(c);
+}
+
+function accoda(cmd){st.coda.push(cmd);salvaSessione();svuotaCoda()}
+
+// Consegna i comandi in coda; se la scheda non e' collegata restano salvati e partono al prossimo collegamento
+async function svuotaCoda(){
+  if(inInvio||!collegata())return;
+  inInvio=true;
+  let inviati=0;
+  try{
+    while(st.coda.length&&collegata()){
+      const cmd=st.coda[0];
+      await scrivi(cmd);
+      const k=st.coda.indexOf(cmd);if(k>=0)st.coda.splice(k,1);
+      salvaSessione();inviati++;
+    }
+    if(inviati)msg('LilyGO aggiornata.');
+  }catch(err){msg('Aggiornamento della LilyGO non riuscito: '+err.message+'. Riprovo al prossimo collegamento.')}
+  inInvio=false;
+}
 
 function ricevi(e){
   const testo=new TextDecoder().decode(e.target.value).trim();
@@ -135,7 +157,7 @@ function ricevi(e){
   if(testo.startsWith('D:')){
     const id=Number(testo.slice(2));
     const i=st.dati.findIndex(m=>Number(m.id)===id);
-    if(i>=0){st.dati.splice(i,1);aggiorna();msg('Misura cancellata dalla LilyGO.');}
+    if(i>=0){st.dati.splice(i,1);st.coda=st.coda.filter(c=>!c.startsWith('E:'+id+':'));aggiorna();msg('Misura cancellata dalla LilyGO.');}
     return;
   }
   let id, cm;
@@ -162,7 +184,9 @@ async function connetti(){
   chBle=ch;
   ch.addEventListener('characteristicvaluechanged',ricevi);
   await ch.startNotifications();
+  await scrivi('S');   // le notifiche sono attive: la scheda mi comunica le cancellazioni fatte a BT scollegato
   msg('Collegato. Premi OK sulla scheda per inviare un diametro.');
+  svuotaCoda();       // e io le consegno le mie
 }
 
 $('collega').onclick=async()=>{
@@ -208,7 +232,10 @@ $('csv').onclick=()=>{
 
 $('nuova').onclick=()=>{
   if(!confirm('Cancellare tutte le misure e il nome del file?'))return;
-  st.dati=[];st.nome='';$('nome').value='';aggiorna();msg('Nuova misurazione pronta.');
+  st.coda=st.coda.filter(c=>!c.startsWith('E:'));
+  st.dati.forEach(m=>{if(m.id!==undefined)st.coda.push('D:'+m.id)});   // svuota anche l'elenco della scheda
+  st.dati=[];st.nome='';$('nome').value='';aggiorna();svuotaCoda();
+  msg(collegata()?'Nuova misurazione pronta.':'Nuova misurazione pronta. La LilyGO sarà aggiornata al prossimo collegamento.');
 };
 
 aggiorna();
