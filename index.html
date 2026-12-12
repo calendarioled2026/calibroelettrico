@@ -31,11 +31,16 @@ th:first-child,td:first-child{text-align:left}
 td input{padding:6px;width:4.6rem;text-align:right}
 tr.manca td{background:var(--manca)}
 td button{margin:0;padding:4px 9px}
+[hidden]{display:none!important}
+.chip{display:inline-flex;align-items:center;gap:6px;border:2px solid var(--fg);border-radius:18px;padding:2px 4px 2px 12px;margin:6px 6px 0 0}
+.chip button{margin:0;padding:2px 8px;border-width:0;font-size:1rem}
+#tarSchermata p{margin:8px 0}
 </style>
 </head>
 <body>
-<h1>Cubatura tronchi <small style="font-weight:400;font-size:.6em">V8</small></h1>
+<h1>Cubatura tronchi <small style="font-weight:400;font-size:.6em">V10</small></h1>
 
+<div id="home">
 <label for="nome">Nome del file della misurazione</label>
 <input id="nome" type="text" placeholder="es. catasta_nord_01" autocomplete="off">
 
@@ -53,6 +58,7 @@ td button{margin:0;padding:4px 9px}
 <button id="salva">Salva tabella (.ods)</button>
 <button id="csv">CSV</button>
 <button id="nuova">Nuova misurazione</button>
+<button id="vaiTar">Taratura</button>
 <p id="offline"></p>
 
 <div id="lista">
@@ -61,19 +67,36 @@ td button{margin:0;padding:4px 9px}
   <tbody id="elenco"></tbody>
 </table>
 </div>
+</div>
+
+<div id="tarSchermata" hidden>
+  <h2 style="font-size:1.1rem;margin:0 0 8px">Taratura</h2>
+  <p>Scrivi i valori in cm da tarare o ritarare. I punti già tarati e non indicati restano come sono. La scheda chiederà prima di chiudere il metro (zero), poi di estrarlo ai valori indicati.</p>
+  <label for="tarVal">Valore (cm)</label>
+  <div class="riga2">
+    <input id="tarVal" type="number" inputmode="decimal" step="0.1" min="0.1" max="500" placeholder="es. 25">
+    <button id="tarAggiungi">Aggiungi</button>
+  </div>
+  <div><button id="tarStandard">Standard 5–60 cm</button><button id="tarSvuota">Svuota elenco</button></div>
+  <div id="tarChips"></div>
+  <p id="msgT" role="status"></p>
+  <button id="tarAvvia" class="principale">Avvia taratura</button>
+  <button id="tarHome">Home</button>
+</div>
 
 <script src="jszip.min.js"></script>
 <script src="ods.js"></script>
 <script>
 const SERVIZIO='6e400001-b5a3-f393-e0a9-e50e24dcca9e', MISURA='6e400003-b5a3-f393-e0a9-e50e24dcca9e';
 const $=id=>document.getElementById(id);
-let st={nome:'',L:'',dati:[],coda:[]}, disp=null, chBle=null, righeViste=0, inInvio=false, riprova=null;
+let st={nome:'',L:'',dati:[],coda:[],tar:[]}, disp=null, chBle=null, righeViste=0, inInvio=false, riprova=null;
 try{Object.assign(st,JSON.parse(localStorage.getItem('metro-sessione')||'{}'))}catch(e){}
-if(!Array.isArray(st.coda))st.coda=[];   // comandi per la scheda non ancora consegnati
+if(!Array.isArray(st.coda))st.coda=[];
+if(!Array.isArray(st.tar))st.tar=[];   // valori (cm) da tarare   // comandi per la scheda non ancora consegnati
 
 const it=(v,n=1)=>Number.isFinite(v)?v.toFixed(n).replace('.',','):'--';
 const salvaSessione=()=>{try{localStorage.setItem('metro-sessione',JSON.stringify(st))}catch(e){}};
-const msg=t=>$('msg').textContent=t;
+const msg=t=>{$('msg').textContent=t;$('msgT').textContent=t};
 const vol=m=>m.L>0?volumeTronco(m.L,m.cm):NaN;
 
 function aggiorna(){
@@ -170,6 +193,11 @@ async function sincronizza(){
 
 function ricevi(e){
   const testo=new TextDecoder().decode(e.target.value).trim();
+  if(testo.startsWith('T:')){   // stato della taratura sulla scheda
+    const stato={S:'Taratura in corso: segui le indicazioni sul display della scheda.',F:'Taratura completata e salvata sulla scheda.',X:'Taratura annullata.'}[testo[2]];
+    if(stato)msg(stato);
+    return;
+  }
   if(testo==='DEL'){st.dati.pop();aggiorna();return} // compatibilità firmware precedente
   if(testo.startsWith('D:')){
     const id=Number(testo.slice(2));
@@ -264,7 +292,56 @@ $('nuova').onclick=()=>{
   msg(collegata()?'Nuova misurazione pronta.':'Nuova misurazione pronta. La LilyGO sarà aggiornata al prossimo collegamento.');
 };
 
+// ---- schermata Taratura ----
+function mostra(quale){
+  $('home').hidden=quale!=='home';
+  $('tarSchermata').hidden=quale!=='tar';
+  window.scrollTo(0,0);
+}
+const fmtCm=v=>String(v).replace('.',',');
+function disegnaChips(){
+  $('tarChips').innerHTML=st.tar.map((v,i)=>
+    `<span class="chip">${fmtCm(v)} cm<button data-rm="${i}" aria-label="Togli ${fmtCm(v)} cm">✕</button></span>`).join('');
+  salvaSessione();
+}
+function aggiungiValore(){
+  const v=Math.round(parseFloat($('tarVal').value)*10)/10;
+  if(!(v>0&&v<=500)){msg('Valore non valido: scrivi un numero tra 0,1 e 500 cm.');return}
+  if(!st.tar.includes(v)){
+    if(st.tar.length>=40){msg('Al massimo 40 valori per volta.');return}
+    st.tar.push(v);st.tar.sort((a,b)=>a-b);
+  }
+  $('tarVal').value='';$('tarVal').focus();
+  disegnaChips();
+}
+$('vaiTar').onclick=()=>{disegnaChips();mostra('tar')};
+$('tarHome').onclick=()=>mostra('home');
+$('tarAggiungi').onclick=aggiungiValore;
+$('tarVal').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();aggiungiValore()}};
+$('tarStandard').onclick=()=>{st.tar=Array.from({length:12},(_,i)=>(i+1)*5);disegnaChips()};
+$('tarSvuota').onclick=()=>{st.tar=[];disegnaChips()};
+$('tarChips').onclick=e=>{
+  const i=e.target.dataset.rm;
+  if(i===undefined)return;
+  st.tar.splice(+i,1);disegnaChips();
+};
+$('tarAvvia').onclick=async()=>{
+  if(!st.tar.length){msg('Aggiungi almeno un valore da tarare.');return}
+  if(!collegata()){msg('La scheda non è collegata: torna alla Home, premi Collega e riprova.');return}
+  if(inInvio){msg('Sto ancora aggiornando la scheda, riprova tra un attimo.');return}
+  inInvio=true;
+  try{
+    await scrivi('T:C');
+    for(const v of st.tar)await scrivi('T:+'+Math.round(v*10));   // in mm
+    await scrivi('T:G');
+    msg('Taratura avviata: segui le indicazioni sul display della scheda.');
+  }catch(err){msg('Avvio della taratura non riuscito: '+err.message)}
+  inInvio=false;
+  svuotaCoda();
+};
+
 aggiorna();
+disegnaChips();
 if('serviceWorker' in navigator){
   navigator.serviceWorker.register('sw.js')
     .then(()=>navigator.serviceWorker.ready)
