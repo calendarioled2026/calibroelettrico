@@ -38,7 +38,7 @@ td button{margin:0;padding:4px 9px}
 </style>
 </head>
 <body>
-<h1>Cubatura tronchi <small style="font-weight:400;font-size:.6em">V10</small></h1>
+<h1>Cubatura tronchi <small style="font-weight:400;font-size:.6em">V12</small></h1>
 
 <div id="home">
 <label for="nome">Nome del file della misurazione</label>
@@ -58,7 +58,16 @@ td button{margin:0;padding:4px 9px}
 <button id="salva">Salva tabella (.ods)</button>
 <button id="csv">CSV</button>
 <button id="nuova">Nuova misurazione</button>
+<button id="vaiMan">Misura manuale</button>
 <button id="vaiTar">Taratura</button>
+<div id="manuale" hidden>
+  <label for="manVal">Diametro misurato a mano (cm)</label>
+  <div class="riga2">
+    <input id="manVal" type="number" inputmode="decimal" step="0.1" min="0.1" max="500" placeholder="es. 32,5">
+    <button id="manAggiungi" class="principale">Aggiungi</button>
+    <button id="manChiudi">Chiudi</button>
+  </div>
+</div>
 <p id="offline"></p>
 
 <div id="lista">
@@ -105,7 +114,7 @@ function aggiorna(){
   $('ultima').innerHTML=u?it(u.cm)+' cm<small>tronco n. '+st.dati.length+'</small>':'--';
   $('totali').textContent=st.dati.length?st.dati.length+' tronchi — volume totale '+it(tot,3)+' m³':'';
   $('elenco').innerHTML=st.dati.map((m,i)=>
-    `<tr class="${m.L>0?'':'manca'}"><td>${i+1}</td>
+    `<tr class="${m.L>0?'':'manca'}"><td>${i+1}${m.man?' ✎':''}</td>
      <td><input type="number" inputmode="decimal" step="0.1" data-i="${i}" data-k="L" value="${m.L??''}"></td>
      <td><input type="number" inputmode="decimal" step="0.1" data-i="${i}" data-k="cm" value="${m.cm}"></td>
      <td>${it(vol(m),3)}</td><td><button data-del="${i}" aria-label="Elimina tronco ${i+1}">✕</button></td></tr>`).join('');
@@ -291,6 +300,27 @@ $('nuova').onclick=()=>{
   st.dati=[];st.nome='';$('nome').value='';aggiorna();svuotaCoda();
   msg(collegata()?'Nuova misurazione pronta.':'Nuova misurazione pronta. La LilyGO sarà aggiornata al prossimo collegamento.');
 };
+
+// ---- misura manuale ----
+// L'id della webapp ha il bit alto a 1, quelli della scheda a 0: non possono coincidere
+function nuovoIdManuale(){const a=new Uint32Array(1);crypto.getRandomValues(a);return (a[0]|0x80000000)>>>0}
+function apriManuale(){$('manuale').hidden=false;$('manVal').focus()}
+function aggiungiManuale(){
+  const cm=Math.round(parseFloat($('manVal').value)*10)/10;
+  if(!(cm>0&&cm<=500)){msg('Diametro non valido: scrivi un numero in cm tra 0,1 e 500.');return}
+  const L=lunghezzaCorrente(), id=nuovoIdManuale();
+  st.dati.push({t:Date.now(),id,cm,L,man:true});
+  aggiorna();
+  accoda('A:'+id+':'+cm.toFixed(1));   // la scheda la registra come una sua misura (numero e "precedente")
+  $('manVal').value='';$('manVal').focus();
+  msg(!L?'Misura manuale aggiunta, ma manca la lunghezza dei tronchi.':
+      collegata()?'Misura manuale n. '+st.dati.length+' aggiunta, aggiorno la LilyGO…':
+      'Misura manuale n. '+st.dati.length+' aggiunta. La LilyGO la riceverà al prossimo collegamento.');
+}
+$('vaiMan').onclick=()=>{$('manuale').hidden?apriManuale():$('manuale').hidden=true};
+$('manChiudi').onclick=()=>{$('manuale').hidden=true};
+$('manAggiungi').onclick=aggiungiManuale;
+$('manVal').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();aggiungiManuale()}};
 
 // ---- schermata Taratura ----
 function mostra(quale){
