@@ -11,7 +11,9 @@
 @media(prefers-color-scheme:dark){:root{--bg:#191a17;--fg:#f2f2ea}}
 *{box-sizing:border-box}
 body{margin:0 auto;max-width:520px;padding:16px;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif}
-h1{font-size:1.3rem;margin:0 0 12px}
+h1{font-size:1.3rem;margin:0}
+.titolo{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 12px}
+.titolo button{margin:0;padding:8px 12px}
 label{display:block;font-size:.85rem;margin:12px 0 4px}
 input{font:inherit;color:inherit;background:transparent;border:2px solid var(--fg);border-radius:6px;padding:10px;width:100%}
 button{font:inherit;padding:12px;margin:8px 4px 0 0;border:2px solid var(--fg);border-radius:6px;background:none;color:inherit}
@@ -38,7 +40,10 @@ td button{margin:0;padding:4px 9px}
 </style>
 </head>
 <body>
-<h1>Cubatura tronchi <small style="font-weight:400;font-size:.6em">V12</small></h1>
+<div class="titolo">
+  <h1>Cubatura tronchi <small style="font-weight:400;font-size:.6em">V13</small></h1>
+  <button id="vaiTar">Taratura</button>
+</div>
 
 <div id="home">
 <label for="nome">Nome del file della misurazione</label>
@@ -56,10 +61,8 @@ td button{margin:0;padding:4px 9px}
 
 <button id="collega" class="principale">Collega</button>
 <button id="salva">Salva tabella (.ods)</button>
-<button id="csv">CSV</button>
-<button id="nuova">Nuova misurazione</button>
+<button id="nuova">Azzera tabella</button>
 <button id="vaiMan">Misura manuale</button>
-<button id="vaiTar">Taratura</button>
 <div id="manuale" hidden>
   <label for="manVal">Diametro misurato a mano (cm)</label>
   <div class="riga2">
@@ -272,7 +275,7 @@ function scarica(blob,nome){
 
 $('salva').onclick=async()=>{
   if(!st.dati.length){msg('Nessuna misura da salvare.');return}
-  if(st.dati.length>MAX_TRONCHI){msg('La tabella ha spazio per '+MAX_TRONCHI+' tronchi, ne hai '+st.dati.length+'. Elimina quelli in più o usa il CSV.');return}
+  if(st.dati.length>MAX_TRONCHI){msg('La tabella ha spazio per '+MAX_TRONCHI+' tronchi, ne hai '+st.dati.length+'. Elimina quelli in più.');return}
   if(st.dati.some(m=>!(m.L>0))){msg('Manca la lunghezza su alcune righe (evidenziate): compilala e riprova.');return}
   try{
     const r=await fetch('tabella.ods');
@@ -287,18 +290,12 @@ $('salva').onclick=async()=>{
   }catch(e){msg('Salvataggio non riuscito: '+e.message)}
 };
 
-$('csv').onclick=()=>{
-  if(!st.dati.length)return;
-  const righe=['n;lunghezza_m;diametro_cm;volume_m3',...st.dati.map((m,i)=>[i+1,it(m.L??NaN),it(m.cm),it(vol(m),4)].join(';'))];
-  scarica(new Blob([righe.join('\r\n')],{type:'text/csv'}),nomeFile()+'.csv');
-};
-
 $('nuova').onclick=()=>{
-  if(!confirm('Cancellare tutte le misure e il nome del file?'))return;
+  if(!confirm('Azzerare la tabella? Verranno cancellate tutte le misure e il nome del file.'))return;
   st.coda=st.coda.filter(c=>!c.startsWith('E:'));
   st.dati.forEach(m=>{if(m.id!==undefined)st.coda.push('D:'+m.id)});   // svuota anche l'elenco della scheda
   st.dati=[];st.nome='';$('nome').value='';aggiorna();svuotaCoda();
-  msg(collegata()?'Nuova misurazione pronta.':'Nuova misurazione pronta. La LilyGO sarà aggiornata al prossimo collegamento.');
+  msg(collegata()?'Tabella azzerata.':'Tabella azzerata. La LilyGO sarà aggiornata al prossimo collegamento.');
 };
 
 // ---- misura manuale ----
@@ -326,6 +323,7 @@ $('manVal').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();aggiungiManuale
 function mostra(quale){
   $('home').hidden=quale!=='home';
   $('tarSchermata').hidden=quale!=='tar';
+  $('vaiTar').hidden=quale!=='home';
   window.scrollTo(0,0);
 }
 const fmtCm=v=>String(v).replace('.',',');
