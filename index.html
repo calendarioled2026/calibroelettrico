@@ -41,7 +41,7 @@ td button{margin:0;padding:4px 9px}
 </head>
 <body>
 <div class="titolo">
-  <h1>Cubatura tronchi <small style="font-weight:400;font-size:.6em">V13</small></h1>
+  <h1>Cubatura tronchi <small style="font-weight:400;font-size:.6em">V14</small></h1>
   <button id="vaiTar">Taratura</button>
 </div>
 
@@ -63,6 +63,7 @@ td button{margin:0;padding:4px 9px}
 <button id="salva">Salva tabella (.ods)</button>
 <button id="nuova">Azzera tabella</button>
 <button id="vaiMan">Misura manuale</button>
+<button id="btnVoce" type="button" aria-pressed="false">🔇 Voce: OFF</button>
 <div id="manuale" hidden>
   <label for="manVal">Diametro misurato a mano (cm)</label>
   <div class="riga2">
@@ -232,6 +233,7 @@ function ricevi(e){
   aggiorna();
   msg(L?'Collegato.':'Misura ricevuta, ma manca la lunghezza dei tronchi.');
   navigator.vibrate?.(80);
+  dettaMisura(cm);
 }
 
 async function connetti(){
@@ -297,6 +299,32 @@ $('nuova').onclick=()=>{
   st.dati=[];st.nome='';$('nome').value='';aggiorna();svuotaCoda();
   msg(collegata()?'Tabella azzerata.':'Tabella azzerata. La LilyGO sarà aggiornata al prossimo collegamento.');
 };
+
+// ---- lettura vocale della misura ----
+let voceAttiva=false;
+try{voceAttiva=localStorage.getItem('metro-voce')==='1'}catch(e){}
+function aggiornaBtnVoce(){
+  $('btnVoce').textContent=voceAttiva?'🔊 Voce: ON':'🔇 Voce: OFF';
+  $('btnVoce').setAttribute('aria-pressed',voceAttiva);
+}
+function parla(testo){
+  if(!('speechSynthesis' in window))return false;
+  const u=new SpeechSynthesisUtterance(testo);
+  u.lang='it-IT';
+  speechSynthesis.cancel();   // niente code se le misure arrivano ravvicinate
+  speechSynthesis.speak(u);
+  return true;
+}
+function dettaMisura(cm){
+  if(voceAttiva)parla(it(cm)+' centimetri');
+}
+$('btnVoce').onclick=()=>{
+  voceAttiva=!voceAttiva;
+  try{localStorage.setItem('metro-voce',voceAttiva?'1':'0')}catch(e){}
+  aggiornaBtnVoce();
+  if(voceAttiva&&!parla('Voce attiva'))msg('Questo browser non supporta la sintesi vocale.');
+};
+aggiornaBtnVoce();
 
 // ---- misura manuale ----
 // L'id della webapp ha il bit alto a 1, quelli della scheda a 0: non possono coincidere
