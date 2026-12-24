@@ -41,7 +41,7 @@ td button{margin:0;padding:4px 9px}
 </head>
 <body>
 <div class="titolo">
-  <h1>Cubatura tronchi <small style="font-weight:400;font-size:.6em">V14</small></h1>
+  <h1>Cubatura tronchi <small style="font-weight:400;font-size:.6em">V15</small></h1>
   <button id="vaiTar">Taratura</button>
 </div>
 
@@ -318,13 +318,31 @@ function parla(testo){
 function dettaMisura(cm){
   if(voceAttiva)parla(it(cm)+' centimetri');
 }
+// Con lo schermo spento Android sospende la sintesi vocale del browser:
+// finché la voce è attiva tengo lo schermo acceso (Wake Lock).
+let blocco=null;
+async function bloccaSchermo(){
+  if(!('wakeLock' in navigator)||blocco)return;
+  try{
+    blocco=await navigator.wakeLock.request('screen');
+    blocco.addEventListener('release',()=>{blocco=null});
+  }catch(e){blocco=null}
+}
+function sbloccaSchermo(){if(blocco){blocco.release().catch(()=>{});blocco=null}}
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='visible'&&voceAttiva)bloccaSchermo();
+});
 $('btnVoce').onclick=()=>{
   voceAttiva=!voceAttiva;
   try{localStorage.setItem('metro-voce',voceAttiva?'1':'0')}catch(e){}
   aggiornaBtnVoce();
-  if(voceAttiva&&!parla('Voce attiva'))msg('Questo browser non supporta la sintesi vocale.');
+  if(voceAttiva){
+    if(!parla('Voce attiva'))msg('Questo browser non supporta la sintesi vocale.');
+    bloccaSchermo();
+  }else sbloccaSchermo();
 };
 aggiornaBtnVoce();
+if(voceAttiva)bloccaSchermo();
 
 // ---- misura manuale ----
 // L'id della webapp ha il bit alto a 1, quelli della scheda a 0: non possono coincidere
