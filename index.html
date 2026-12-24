@@ -41,7 +41,7 @@ td button{margin:0;padding:4px 9px}
 </head>
 <body>
 <div class="titolo">
-  <h1>Cubatura tronchi <small style="font-weight:400;font-size:.6em">V15</small></h1>
+  <h1>Cubatura tronchi <small style="font-weight:400;font-size:.6em">V16</small></h1>
   <button id="vaiTar">Taratura</button>
 </div>
 
@@ -64,7 +64,6 @@ td button{margin:0;padding:4px 9px}
 <button id="nuova">Azzera tabella</button>
 <button id="vaiMan">Misura manuale</button>
 <button id="btnVoce" type="button" aria-pressed="false">🔇 Voce: OFF</button>
-<audio id="audioFondo" loop playsinline preload="auto" src="data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA=="></audio>
 <div id="manuale" hidden>
   <label for="manVal">Diametro misurato a mano (cm)</label>
   <div class="riga2">
@@ -301,10 +300,9 @@ $('nuova').onclick=()=>{
   msg(collegata()?'Tabella azzerata.':'Tabella azzerata. La LilyGO sarà aggiornata al prossimo collegamento.');
 };
 
-// ---- lettura vocale con audio silenzioso di mantenimento ----
+// ---- lettura vocale della misura ----
 let voceAttiva=false;
 try{voceAttiva=localStorage.getItem('metro-voce')==='1'}catch(e){}
-const audioFondo=$('audioFondo');
 function aggiornaBtnVoce(){
   $('btnVoce').textContent=voceAttiva?'🔊 Voce: ON':'🔇 Voce: OFF';
   $('btnVoce').setAttribute('aria-pressed',voceAttiva);
@@ -313,40 +311,61 @@ function parla(testo){
   if(!('speechSynthesis' in window))return false;
   const u=new SpeechSynthesisUtterance(testo);
   u.lang='it-IT';
-  speechSynthesis.cancel();
+  speechSynthesis.cancel();   // niente code se le misure arrivano ravvicinate
   speechSynthesis.speak(u);
   return true;
 }
-function dettaMisura(cm){if(voceAttiva)parla(it(cm)+' centimetri')}
-async function avviaAudioFondo(){
-  try{
-    audioFondo.volume=0.01; // traccia praticamente impercettibile
-    await audioFondo.play();
-    return true;
-  }catch(e){msg('Audio in sottofondo non avviato: '+e.message);return false}
+function dettaMisura(cm){
+  if(voceAttiva)parla(it(cm)+' centimetri');
 }
-function fermaAudioFondo(){audioFondo.pause();audioFondo.currentTime=0}
-$('btnVoce').onclick=async()=>{
-  if(!voceAttiva){
-    voceAttiva=true;
-    aggiornaBtnVoce();
-    try{localStorage.setItem('metro-voce','1')}catch(e){}
-    const audioOk=await avviaAudioFondo();
-    const voceOk=parla('Voce attiva');
-    if(!voceOk)msg('Questo browser non supporta la sintesi vocale.');
-    else if(audioOk)msg('Voce attiva. Audio di mantenimento avviato.');
-    else msg('Voce attiva, ma audio di mantenimento non disponibile.');
-  }else{
-    voceAttiva=false;
-    aggiornaBtnVoce();
-    try{localStorage.setItem('metro-voce','0')}catch(e){}
-    fermaAudioFondo();
-    if('speechSynthesis' in window)speechSynthesis.cancel();
-    msg('Lettura vocale disattivata.');
+// Con lo schermo spento Android sospende la pagina e la sintesi vocale.
+// Tengo attivo un flusso audio quasi inudibile (loop) con notifica multimediale,
+// così Chrome considera la pagina in riproduzione anche a schermo spento.
+let keep=null;
+function creaWavSilenzioso(){
+  const sr=8000,n=sr,buf=new ArrayBuffer(44+n*2),v=new DataView(buf);
+  const w=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i))};
+  w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVE');w(12,'fmt ');
+  v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);
+  w(36,'data');v.setUint32(40,n*2,true);
+  // seno a 40 Hz, ampiezza minima ma non nulla (il silenzio assoluto non conta come audio in riproduzione)
+  for(let i=0;i<n;i++)v.setInt16(44+i*2,Math.round(Math.sin(2*Math.PI*40*i/sr)*60),true);
+  return URL.createObjectURL(new Blob([buf],{type:'audio/wav'}));
+}
+async function avviaKeepAlive(){
+  if(!keep){
+    keep=new Audio(creaWavSilenzioso());
+    keep.loop=true;
+    // se Android mette in pausa l'audio (es. mentre parla la sintesi vocale), riparte
+    keep.addEventListener('pause',()=>{if(voceAttiva)setTimeout(()=>keep.play().catch(()=>{}),300)});
   }
+  try{await keep.play()}catch(e){return false}
+  if('mediaSession' in navigator){
+    try{
+      navigator.mediaSession.metadata=new MediaMetadata({title:'Calibro elettrico',artist:'Lettura vocale delle misure attiva'});
+      navigator.mediaSession.setActionHandler('pause',()=>{if(voceAttiva)$('btnVoce').click()});
+      navigator.mediaSession.setActionHandler('stop',()=>{if(voceAttiva)$('btnVoce').click()});
+    }catch(e){}
+  }
+  return true;
+}
+function fermaKeepAlive(){if(keep)keep.pause()}
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='visible'&&voceAttiva&&keep&&keep.paused)keep.play().catch(()=>{});
+});
+$('btnVoce').onclick=async()=>{
+  voceAttiva=!voceAttiva;
+  try{localStorage.setItem('metro-voce',voceAttiva?'1':'0')}catch(e){}
+  aggiornaBtnVoce();
+  if(voceAttiva){
+    if(!parla('Voce attiva'))msg('Questo browser non supporta la sintesi vocale.');
+    if(!await avviaKeepAlive())msg('Audio di mantenimento non avviato: la voce potrebbe fermarsi a schermo spento.');
+  }else fermaKeepAlive();
 };
 aggiornaBtnVoce();
-// Non si avvia automaticamente dopo un ricaricamento: Android richiede un gesto utente.
+// dopo un ricaricamento Android richiede un tocco prima di far partire l'audio
+if(voceAttiva)document.addEventListener('pointerdown',()=>{if(voceAttiva)avviaKeepAlive()},{once:true});
 
 // ---- misura manuale ----
 // L'id della webapp ha il bit alto a 1, quelli della scheda a 0: non possono coincidere
