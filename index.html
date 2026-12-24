@@ -41,7 +41,7 @@ td button{margin:0;padding:4px 9px}
 </head>
 <body>
 <div class="titolo">
-  <h1>Cubatura tronchi <small style="font-weight:400;font-size:.6em">V17</small></h1>
+  <h1>Cubatura tronchi <small style="font-weight:400;font-size:.6em">V18</small></h1>
   <button id="vaiTar">Taratura</button>
 </div>
 
@@ -320,8 +320,10 @@ function parla(testo){
   speechSynthesis.speak(u);
   return true;
 }
-// Voce da clip audio incorporati: a differenza di speechSynthesis, un normale
-// elemento <audio> continua a suonare con lo schermo spento.
+// Voce da clip audio incorporati: a differenza di speechSynthesis, l'audio
+// continua con lo schermo spento. Un unico flusso (WebAudio -> MediaStream ->
+// <audio>) resta sempre in riproduzione: un tono quasi inudibile lo tiene vivo
+// e le misure vengono "mixate" nel flusso, senza mai fermare l'elemento audio.
 let clipPcm=null;
 function ulaw(b){b=~b&255;let t=((b&15)<<3)+132;t<<=(b&112)>>4;return (b&128)?(132-t):(t-132)}
 function caricaClip(){
@@ -330,7 +332,7 @@ function caricaClip(){
   for(let i=0;i<bin.length;i++)pcm[i]=ulaw(bin.charCodeAt(i));
   return clipPcm=pcm;
 }
-function wavMisura(cm){
+function pcmMisura(cm){
   let v=Math.round(cm*10)/10;
   let int=Math.floor(v),dec=Math.round((v-int)*10);
   if(dec===10){int++;dec=0}
@@ -341,59 +343,29 @@ function wavMisura(cm){
   const pcm=caricaClip(),gap=640; // 80 ms tra le parole
   const parti=[];let tot=0;
   seq.forEach((k,j)=>{const [o,l]=VOCE_IDX[k];parti.push(pcm.subarray(o,o+l));tot+=l+(j?gap:0)});
-  const out=new Int16Array(tot);let pos=0;
-  parti.forEach((a,j)=>{if(j)pos+=gap;out.set(a,pos);pos+=a.length});
-  const buf=new ArrayBuffer(44+out.length*2),d=new DataView(buf);
-  const w=(o,t)=>{for(let i=0;i<t.length;i++)d.setUint8(o+i,t.charCodeAt(i))};
-  w(0,'RIFF');d.setUint32(4,36+out.length*2,true);w(8,'WAVE');w(12,'fmt ');
-  d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,1,true);
-  d.setUint32(24,8000,true);d.setUint32(28,16000,true);d.setUint16(32,2,true);d.setUint16(34,16,true);
-  w(36,'data');d.setUint32(40,out.length*2,true);
-  new Int16Array(buf,44).set(out);
-  return URL.createObjectURL(new Blob([buf],{type:'audio/wav'}));
+  const out=new Float32Array(tot);let pos=0;
+  parti.forEach((a,j)=>{if(j)pos+=gap;for(let i=0;i<a.length;i++)out[pos+i]=a[i]/32768;pos+=a.length});
+  return out;
 }
-let parlando=false,loopUrl=null,vocUrl=null;
-function dettaMisura(cm){
-  if(!voceAttiva)return;
-  let url=null;
-  try{url=wavMisura(cm)}catch(e){}
-  if(!url||!keep){parla(it(cm)+' centimetri');return}
-  if(vocUrl)URL.revokeObjectURL(vocUrl);
-  vocUrl=url;parlando=true;
-  keep.loop=false;keep.src=url;
-  keep.play().catch(()=>{parlando=false;ripristinaLoop();parla(it(cm)+' centimetri')});
-}
-function ripristinaLoop(){
-  if(!keep||!loopUrl)return;
-  parlando=false;keep.loop=true;keep.src=loopUrl;
-  if(voceAttiva)keep.play().catch(()=>{});
-}
-// Con lo schermo spento Android sospende la pagina e la sintesi vocale.
-// Tengo attivo un flusso audio quasi inudibile (loop) con notifica multimediale,
-// così Chrome considera la pagina in riproduzione anche a schermo spento.
-let keep=null;
-function creaWavSilenzioso(){
-  const sr=8000,n=sr,buf=new ArrayBuffer(44+n*2),v=new DataView(buf);
-  const w=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i))};
-  w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVE');w(12,'fmt ');
-  v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
-  v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);
-  w(36,'data');v.setUint32(40,n*2,true);
-  // seno a 40 Hz, ampiezza minima ma non nulla (il silenzio assoluto non conta come audio in riproduzione)
-  for(let i=0;i<n;i++)v.setInt16(44+i*2,Math.round(Math.sin(2*Math.PI*40*i/sr)*60),true);
-  return URL.createObjectURL(new Blob([buf],{type:'audio/wav'}));
+
+let ctx=null,dest=null,keep=null,sorgente=null;
+function preparaAudio(){
+  if(ctx)return true;
+  const AC=window.AudioContext||window.webkitAudioContext;
+  if(!AC||!('srcObject' in HTMLMediaElement.prototype))return false;
+  ctx=new AC();
+  dest=ctx.createMediaStreamDestination();
+  const osc=ctx.createOscillator(),g=ctx.createGain();
+  osc.frequency.value=40;g.gain.value=0.002;   // tono di mantenimento quasi inudibile
+  osc.connect(g);g.connect(dest);osc.start();
+  keep=new Audio();keep.srcObject=dest.stream;
+  // se Android mette in pausa l'audio, riparte
+  keep.addEventListener('pause',()=>{if(voceAttiva)setTimeout(()=>{if(voceAttiva)keep.play().catch(()=>{})},300)});
+  return true;
 }
 async function avviaKeepAlive(){
-  if(!keep){
-    loopUrl=creaWavSilenzioso();
-    keep=new Audio(loopUrl);
-    keep.loop=true;
-    // finita la misura detta, torna il loop di mantenimento
-    keep.addEventListener('ended',()=>{if(parlando)ripristinaLoop()});
-    // se Android mette in pausa l'audio, riparte
-    keep.addEventListener('pause',()=>{if(voceAttiva&&!parlando)setTimeout(()=>{if(voceAttiva&&!parlando)keep.play().catch(()=>{})},300)});
-  }
-  try{await keep.play()}catch(e){return false}
+  if(!preparaAudio())return false;
+  try{await ctx.resume();await keep.play()}catch(e){return false}
   if('mediaSession' in navigator){
     try{
       navigator.mediaSession.metadata=new MediaMetadata({title:'Calibro elettrico',artist:'Lettura vocale delle misure attiva'});
@@ -403,7 +375,29 @@ async function avviaKeepAlive(){
   }
   return true;
 }
-function fermaKeepAlive(){if(keep)keep.pause()}
+function fermaKeepAlive(){
+  if(sorgente){try{sorgente.stop()}catch(e){}sorgente=null}
+  if(keep)keep.pause();
+  if(ctx)ctx.suspend().catch(()=>{});
+}
+async function dettaMisura(cm){
+  if(!voceAttiva)return;
+  const fallback=()=>parla(it(cm)+' centimetri');
+  let dati=null;
+  try{dati=pcmMisura(cm)}catch(e){}
+  if(!dati||!ctx||!keep){fallback();return}
+  try{
+    if(ctx.state!=='running')await ctx.resume();
+    if(keep.paused)await keep.play();
+    if(sorgente){try{sorgente.stop()}catch(e){}}   // la nuova misura sostituisce la precedente
+    const buf=ctx.createBuffer(1,dati.length,8000);
+    buf.copyToChannel(dati,0);
+    const src=ctx.createBufferSource();
+    src.buffer=buf;src.connect(dest);
+    src.onended=()=>{if(sorgente===src)sorgente=null};
+    sorgente=src;src.start();
+  }catch(e){fallback()}
+}
 document.addEventListener('visibilitychange',()=>{
   if(document.visibilityState==='visible'&&voceAttiva&&keep&&keep.paused)keep.play().catch(()=>{});
 });
@@ -412,8 +406,8 @@ $('btnVoce').onclick=async()=>{
   try{localStorage.setItem('metro-voce',voceAttiva?'1':'0')}catch(e){}
   aggiornaBtnVoce();
   if(voceAttiva){
-    if(!parla('Voce attiva'))msg('Questo browser non supporta la sintesi vocale.');
     if(!await avviaKeepAlive())msg('Audio di mantenimento non avviato: la voce potrebbe fermarsi a schermo spento.');
+    else if(!parla('Voce attiva'))msg('Questo browser non supporta la sintesi vocale.');
   }else fermaKeepAlive();
 };
 aggiornaBtnVoce();
